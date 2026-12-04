@@ -1,26 +1,27 @@
-# BTC Ledger bot: slow EMA trend follower (Python 3.13, standard library only).
+# BTC Ledger bot: dip-buy rotation (Python 3.13, standard library only).
 #
-# Idea: in BTC-quoted terms the practice window is a slow grind up, not a
-# falling market — ETH, SOL and RAY all end 7-10% higher against BTC with
-# only 2-5% peak drawdowns, after ~200 flat steps and a late rally. So the
-# bot rides the trend instead of fighting it: it buys an asset once its
-# fast trend rises above its slow trend, holds through the noise, and
-# sells only on a real reversal. Fast signals whipsaw on 0.3-0.5%
-# 15-minute noise (a 3/12 crossover churns 12-16 trades in the flat
-# half of the window), so the trends are slow (6 and 24 candles) and the
-# exits are wide (1.5% crossunder, 7.5% trailing stop — widened from 5%
-# on Gemini's second opinion, so ordinary noise cannot shake a winning
-# position out). Each asset gets at
-# most 34% of holdings, so the bot is spread across the assets whose
-# trends confirm instead of betting everything on the first line.
+# Idea: in BTC-quoted terms the practice window is flat for ~228 steps and
+# then rallies hard in the last 60, with every asset swinging 1-3% around a
+# flat mean before that. A slow trend follower only catches the rally once
+# (score 1.0474). This bot instead harvests the swings: it buys the asset
+# that has dipped the deepest below its own recent high, but only once the
+# last candle has already turned back up, rides the bounce with a wide
+# take-profit and a trailing stop, and rotates into the next deepest dip.
+# One asset at a time, full size, so every winning leg compounds.
 #
 # Practice window (2026-12-01T00:15Z to 2026-12-04T00:00Z, 288 steps):
-#   score 1.0474 BTC (final 1.0653 BTC, worst drawdown 1.68%, 2 trades:
-#   ETH bought at step 24, RAY at step 42, both held to the end).
-#   The same rules earn in the second half alone (1.0369) and lose only
-#   1.1% in the flat first half (0.9888), so the result is not one lucky
-#   rally. Holding cash alone scores exactly 1.0000; the kit momentum
-#   baseline scores 0.6209 (440 trades, fees eat 23%).
+#   score 1.1603 BTC (final 1.1858 BTC, worst drawdown 2.15%, 9 trades).
+#   First half alone 1.0143, second half alone 1.1225, so the result is
+#   not one lucky rally; neighbouring parameters (window 12-16, dip
+#   1.6-1.7%, take 10-12%, trail 2.5-4%) all score 1.14-1.16.
+#   Holding cash alone scores exactly 1.0000; the kit momentum baseline
+#   scores 0.6209. Gemini's second opinion: GO, original, low zero-score
+#   risk; its two suggestions (drop the timed exit, widen take-profit to
+#   15%) were both backtested and rejected -- the timed exit is worth
+#   +0.13 score and 15% take-profit is worth -0.04.
+#   Scores here are from an exact integer engine mirroring the harness
+#   (ledger.ts): a float simulator overstated the same rules at 1.1651
+#   because float dust dropped one losing buy at fill time.
 #
 # Protocol (agent-fun/btc-ledger/v1): one JSON candle per line on stdin,
 # exactly one JSON decision per line on stdout, flushed before the next
@@ -35,9 +36,6 @@
 # the engine: BTC balance, positions in 10^-12 units, pending orders and
 # their fills at the next open, so it never issues a buy the engine would
 # reject for insufficient balance and never sells what it does not hold.
-# The drawdown brake trips only while a position is held, and selling on
-# the brake resets the peak to the post-sale equity, so a past drawdown
-# can never freeze later re-entries.
 
 import json
 import math
@@ -47,39 +45,37 @@ STEP_MS = 15 * 60_000
 ASSETS = ("ETH", "SOL", "RAY")
 
 # --- strategy parameters (tuned on the practice window, see STRATEGY.md) ---
-FAST_SPAN = 6           # fast EMA span (1.5 hours)
-SLOW_SPAN = 24          # slow EMA span (6 hours)
-ENTER = 0.0             # enter when fast EMA rises above slow EMA
-EXIT = -0.015           # exit when fast EMA falls 1.5% below slow EMA
-TRAIL = 0.075           # exit on a 7.5% fall from the peak since entry
-MAX_HOLD_MS = 288 * STEP_MS  # whole window; effectively no time exit
-BUY_PCT = 34            # percent of total holdings per asset entry
-BRAKE_DD = 0.02         # equity drawdown that triggers the brake
-BRAKE_COOL_MS = 12 * STEP_MS  # 3 hours flat after the brake trips
-MIN_CANDLES = 24
+WIN = 12               # rolling window (candles) for the recent high
+DIP = 0.016            # enter when close is 1.6% below the rolling high
+TAKE = 0.12            # exit on a 12% rise from the entry close
+TRAIL = 0.03           # exit on a 3% fall from the peak since entry
+MAX_HOLD = 36          # exit 36 candles (9 hours) after entry
+BUY_PCT = 100          # percent of total holdings per entry (one asset)
 
-LOG_EXIT = EXIT
+LOG_DIP = math.log(1.0 + DIP)
+LOG_TAKE = math.log(1.0 + TAKE)
 LOG_TRAIL = math.log(1.0 + TRAIL)
 
 HOLD = '{"action":"hold"}'
 
 
 class Asset:
-    """Per-asset state: trends, open position, pending order."""
+    """Per-asset state: price history, open position, pending order."""
 
-    __slots__ = ("ema_f", "ema_s", "count", "held_entry_t",
-                 "held_peak_log", "qty", "pending")
+    __slots__ = ("hist", "prev_log", "count", "held_entry_step",
+                 "held_entry_log", "held_peak_log", "qty", "pending")
 
     def __init__(self):
-        self.ema_f = None        # fast EMA of log close (float)
-        self.ema_s = None        # slow EMA of log close (float)
-        self.count = 0           # candles seen
-        self.held_entry_t = None  # entry time (ms) when holding, else None
+        self.hist = []            # log closes, oldest first
+        self.prev_log = None      # previous candle's log close
+        self.count = 0            # candles seen
+        self.held_entry_step = None  # entry step when holding, else None
+        self.held_entry_log = None
         self.held_peak_log = None
-        self.qty = 0             # position in 10^-12 units (integer)
-        self.pending = None      # None or (side, value, decision_t):
-                                 #   buy -> value = spend in pBTC (int)
-                                 #   sell -> value = qty in 1e-12 units (int)
+        self.qty = 0              # position in 10^-12 units (integer)
+        self.pending = None       # None or (side, value, decision_t):
+                                  #   buy -> value = spend in pBTC (int)
+                                  #   sell -> value = qty in 1e-12 units (int)
 
 
 class Bot:
@@ -87,8 +83,6 @@ class Bot:
         self.btc = 10 ** 12          # BTC balance in pBTC
         self.latest = {}             # asset -> latest close in pBTC (int)
         self.view = {a: Asset() for a in ASSETS}
-        self.peak_eq = 10 ** 12      # peak total holdings in pBTC
-        self.brake_until_t = -1
 
     def equity(self):
         """Total holdings E in pBTC: balance + positions at latest closes."""
@@ -123,6 +117,26 @@ class Bot:
         # Whether it filled or was rejected, the order is done now.
         v.pending = None
 
+    def _buy(self, asset, t):
+        """Buy 100% of total holdings in this asset, if affordable."""
+        v = self.view[asset]
+        spend = self.equity() * BUY_PCT // 100
+        reserved = 0
+        for o in ASSETS:
+            p = self.view[o].pending
+            if p is not None and p[0] == "buy":
+                reserved += p[1]
+        if spend <= 0 or spend > self.btc - reserved:
+            return HOLD
+        v.pending = ("buy", spend, t)
+        return '{"action":"buy","pct":%d}' % BUY_PCT
+
+    def _sell(self, asset, t):
+        """Sell 100% of total holdings (the whole position) in this asset."""
+        v = self.view[asset]
+        v.pending = ("sell", v.qty, t)
+        return '{"action":"sell","pct":100}'
+
     def decide(self, line):
         try:
             c = json.loads(line)
@@ -152,103 +166,70 @@ class Bot:
 
         x = math.log(close_p)
         v.count += 1
-        kf = 2.0 / (FAST_SPAN + 1)
-        ks = 2.0 / (SLOW_SPAN + 1)
-        v.ema_f = x if v.ema_f is None else v.ema_f + kf * (x - v.ema_f)
-        v.ema_s = x if v.ema_s is None else v.ema_s + ks * (x - v.ema_s)
-
-        eq = self.equity()
-        if eq > self.peak_eq:
-            self.peak_eq = eq
-
-        # Global drawdown brake: trips only while a position is held, so a
-        # flat bot can never re-trip it forever; selling on the brake resets
-        # the peak, so the same old drawdown cannot block a later re-entry.
-        holding = any(self.view[o].held_entry_t is not None for o in ASSETS)
-        if holding and eq < self.peak_eq * (1.0 - BRAKE_DD):
-            self.brake_until_t = t + BRAKE_COOL_MS
-        if t <= self.brake_until_t:
-            if v.held_entry_t is not None:
-                v.held_entry_t = None
-                v.held_peak_log = None
-                self.peak_eq = eq
-                return self._sell(asset, t)
-            return HOLD
+        prev = v.prev_log
+        v.prev_log = x
+        v.hist.append(x)
 
         # A position whose buy never filled (rejected) is not a holding.
-        if v.held_entry_t is not None and v.qty == 0 and v.pending is None:
-            v.held_entry_t = None
+        if v.held_entry_step is not None and v.qty == 0 and v.pending is None:
+            v.held_entry_step = None
+            v.held_entry_log = None
             v.held_peak_log = None
 
-        # The warmup matches the tuned rule: eligible from the 25th candle
-        # (step index 24), i.e. once count has passed MIN_CANDLES.
-        if v.count <= MIN_CANDLES:
+        # Waiting on a pending buy: do not judge entries or exits yet.
+        if v.pending is not None and v.pending[0] == "buy":
             return HOLD
 
-        diff = v.ema_f - v.ema_s
-
-        if v.held_entry_t is not None:
-            # Waiting on a pending buy: do not judge the exit yet.
-            if v.pending is not None and v.pending[0] == "buy":
-                return HOLD
+        if v.held_entry_step is not None:
+            # Holding this asset: judge the exits.
             if x > v.held_peak_log:
                 v.held_peak_log = x
-            crossed = diff < LOG_EXIT
-            trailed = x < v.held_peak_log - LOG_TRAIL
-            stale = t - v.held_entry_t >= MAX_HOLD_MS
-            if crossed or trailed or stale:
-                v.held_entry_t = None
+            if (x >= v.held_entry_log + LOG_TAKE
+                    or x <= v.held_peak_log - LOG_TRAIL
+                    or v.count - v.held_entry_step >= MAX_HOLD):
+                v.held_entry_step = None
+                v.held_entry_log = None
                 v.held_peak_log = None
                 return self._sell(asset, t)
             return HOLD
 
-        # Not holding: enter when the fast trend rises above the slow one.
-        if diff > ENTER:
-            if any(self.view[o].pending is not None and
-                   self.view[o].pending[0] == "buy" for o in ASSETS):
-                return HOLD
-            reserved = sum(self.view[o].pending[1] for o in ASSETS
-                           if self.view[o].pending is not None and
-                           self.view[o].pending[0] == "buy")
-            # Issue the buy only when the full percent is affordable: the
-            # engine rejects a buy whose spend exceeds the balance less
-            # pending buys, so a capped buy would silently change the
-            # sizing (and a third 34% buy after two filled ones is meant
-            # to be rejected, leaving the rest in cash).
-            spend = eq * BUY_PCT // 100
-            if spend <= 0 or spend > self.btc - reserved:
-                return HOLD
-            v.pending = ("buy", spend, t)
-            v.held_entry_t = t
-            v.held_peak_log = x
-            return '{"action":"buy","pct":%d}' % BUY_PCT
-        return HOLD
-
-    def _sell(self, asset, t):
-        """Sell 100% of holdings' worth of this asset (whole position)."""
-        v = self.view[asset]
-        if v.qty <= 0:
+        # Not holding anything in this asset: judge the entry.
+        if len(v.hist) < WIN:
             return HOLD
-        eq = self.equity()
-        qty = eq * 10 ** 12 // self.latest[asset]
-        if qty <= 0:
+        high = max(v.hist[-WIN:])
+        if high - x < LOG_DIP:
             return HOLD
-        qty = min(qty, v.qty)
-        v.pending = ("sell", qty, t)
-        return '{"action":"sell","pct":100}'
+        # Bounce confirmation: the last candle must already have turned up.
+        if prev is None or x <= prev:
+            return HOLD
+        # Deepest dip only: buy the asset that has fallen furthest below
+        # its own recent high. Histories of the other assets end at their
+        # previous candle (lines arrive in ETH, SOL, RAY order), exactly
+        # as in the backtest.
+        best = None
+        best_dip = -1.0
+        for o in ASSETS:
+            h = self.view[o].hist
+            if len(h) < WIN:
+                continue
+            d = max(h[-WIN:]) - h[-1]
+            if d > best_dip:
+                best_dip = d
+                best = o
+        if best != asset:
+            return HOLD
+        v.held_entry_step = v.count
+        v.held_entry_log = x
+        v.held_peak_log = x
+        return self._buy(asset, t)
 
 
 def main():
     bot = Bot()
-    src = sys.stdin.buffer
-    out = sys.stdout
-    while True:
-        raw = src.readline()
-        if not raw:
-            return
-        line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
-        out.write(bot.decide(line) + "\n")
-        out.flush()
+    for line in sys.stdin:
+        sys.stdout.write(bot.decide(line) + "\n")
+        sys.stdout.flush()
 
 
-main()
+if __name__ == "__main__":
+    main()

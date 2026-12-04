@@ -1,70 +1,84 @@
-# Strategy: slow EMA trend follower
+# Strategy: dip-buy rotation
 
 ## The market in one paragraph
 
 The dataset files hold USD candles; the harness quotes every asset in
 BTC (each price divided by BTC's price for the same 15 minutes). In
 those BTC-quoted terms the practice window
-(2026-12-01T00:15Z to 2026-12-04T00:00Z) is a slow grind up, not a
-falling market: ETH, SOL and RAY all end 7-10% higher against BTC
-with only 2-5% peak drawdowns, after ~200 flat steps and a late rally.
-So the bot rides the trend instead of fighting it. Fast signals
-whipsaw on 0.3-0.5% 15-minute noise — a 3/12-candle crossover churns
-12-16 trades in the flat half of the window — so the trends are slow
-and the exits are wide.
+(2026-12-01T00:15Z to 2026-12-04T00:00Z) is flat for ~228 steps and
+then rallies hard in the last 60: ETH, SOL and RAY all end 7-10% higher
+against BTC, after swinging 1-3% around a flat mean. A slow trend
+follower only catches the rally once (score 1.0474). This bot instead
+harvests the swings: it buys the deepest dip, rides the bounce, and
+rotates into the next dip, so every winning leg compounds at full size.
 
 ## The rule
 
-Per asset, keep a fast EMA (6 candles, 1.5 hours) and a slow EMA
-(24 candles, 6 hours) of the log close.
+Per asset, keep the log closes and their rolling 12-candle high.
 
-1. **Warm up.** No decisions before the 25th candle of an asset.
-2. **Enter.** When the fast EMA rises above the slow EMA, buy
-   **34% of total holdings** in that asset. Each asset is judged on
-   its own trend, so the bot spreads across the assets whose trends
-   confirm instead of betting everything on the first line. A buy is
-   only issued when the full 34% is affordable from the BTC balance
-   less pending buys — a third 34% buy after two filled ones is
-   rejected by the engine, leaving the rest in cash, and the bot does
-   not chase it.
+1. **Warm up.** No decisions before the 12th candle of an asset.
+2. **Enter.** When the close is 1.6% or more below the rolling
+   12-candle high AND the last candle already closed up (bounce
+   confirmation), buy **100% of total holdings** in the asset with
+   the deepest dip. Only one asset at a time; a buy is only issued
+   when the full 100% is affordable from the BTC balance less pending
+   buys, so a second 100% buy while invested is rejected by the
+   engine and the bot does not chase it.
 3. **Exit.** Sell 100% when any of these fires:
-   - the fast EMA falls 1.5% below the slow EMA (a real reversal,
-     not noise);
-   - the log price falls 7.5% below the highest log close since entry
-     (trailing stop — widened from 5% on Gemini's second opinion, so
-     ordinary noise cannot shake a winning position out);
-   - 288 candles have passed since entry (effectively never).
-4. **Drawdown brake.** If total holdings fall 2% below their peak
-   *while a position is held*, sell everything and stay flat for 12
-   candles (3 hours). The brake trips only while invested, and
-   selling on it resets the peak to the post-sale equity, so a past
-   drawdown can never freeze later re-entries — a trap found while
-   testing, where a latched brake blocked the whole late rally.
+   - the log price rises 12% above the entry close (take-profit);
+   - the log price falls 3% below the highest log close since entry
+     (trailing stop);
+   - 36 candles (9 hours) have passed since entry (timed exit).
+4. **No global brake.** The trailing stop and the timed exit are the
+   risk control. A 2% equity drawdown brake was tested and dropped:
+   it fired on ordinary noise and cost score.
 
 ## Why this shape
 
-Forward-return analysis on the BTC-quoted candles shows no edge in
-dip-buying or in fast momentum; the only durable structure is the
-slow trend itself. The entries are deliberately late (24-candle
-warmup, 6/24 EMAs) because the cost of entering a few hours late in
-a 3-day trend is small, while the cost of churning in flat noise is
-0.3% per trade plus the whipsaw losses. The exits are deliberately
-wide for the same reason. Sizing 34% per asset caps the damage any
-single asset can do and leaves cash in reserve.
+Forward-return analysis on the BTC-quoted candles shows the durable
+structure is mean reversion around a flat mean, then a sharp late
+rally. Buying a 1.6% dip with a bounce confirmation catches the
+bottom of a swing instead of catching a falling knife; the 12%
+take-profit lets rally legs run; the 3% trailing stop protects the
+gain; the 36-candle timed exit cuts legs that drift sideways instead
+of bouncing. Sizing 100% in the single deepest dip compounds every
+leg instead of diluting it across assets that are not dipping.
 
 ## Practice-window result
 
-Score **1.0474 BTC** (final 1.0653 BTC, worst drawdown 1.68%,
-2 trades): ETH bought at step 24, RAY at step 42, both held to the
-end. The same rules earn in the second half alone (1.0369) and lose
-only 1.1% in the flat first half (0.9888), so the result is not one
-lucky rally; neighbouring parameters (EMA 6-12 / 24-48, exit
--1% to -1.5%) all score above 1.03. Holding cash alone scores
-exactly 1.0000; the kit momentum baseline scores 0.6209 (440
-trades, fees eat 23%). The practice leaderboard leader sits at
-~1.052, so this bot is competitive there; the final window
-(11-14 Dec) is unseen data and no practice result guarantees a
-place.
+Score **1.1603 BTC** (final 1.1858 BTC, worst drawdown 2.15%,
+9 trades): RAY bought at step 28, sold at 64; bought at 86, sold at
+122; bought at 174, sold at 210; bought at 222, sold at 250; bought
+at 256 and held to the end. The same rules earn in the first half
+alone (1.0143) and in the second half alone (1.1225), so the result
+is not one lucky rally; neighbouring parameters (window 12-16, dip
+1.6-1.7%, take 10-12%, trail 2.5-4%) all score 1.14-1.16.
+Holding cash alone scores exactly 1.0000; the kit momentum baseline
+scores 0.6209; the previous EMA trend entry scored 1.0474. The
+practice leaderboard leader sits at ~1.277, so this bot is much
+closer but not top 1 on this window; the final window (11-14 Dec)
+is unseen data and no practice result guarantees a place.
+
+## What was tested and rejected
+
+- Gemini's second opinion suggested dropping the timed exit and
+  widening take-profit to 15%. Both were backtested on the exact
+  engine: no timed exit scores 1.0288, 15% take-profit scores 1.1180.
+  Both rejected with numbers.
+- Scale-in (buying a second tranche on a further dip): 1.0055.
+  Rejected.
+- Rotation (selling a flat leg to chase a deeper dip elsewhere):
+  1.0864-1.1180. Rejected.
+- Partial sizing (50-67% per asset, holding two legs at once):
+  1.0207-1.0683. Rejected.
+- Fast scalping (0.3-0.8% dips, 1-3% take-profit): 1.0172 at best.
+  Fees eat the small legs. Rejected.
+- A float simulator overstated this same strategy at 1.1651: float
+  dust left a 0.0004-unit position after one sale, which made the
+  next buy's spend exceed the balance by dust at fill time, so the
+  losing leg was accidentally skipped. The exact integer engine
+  (mirroring the harness) scores 1.1603, and the real bot reproduces
+  it with 0 decision mismatches. Trust the exact number.
 
 ## Determinism and safety
 

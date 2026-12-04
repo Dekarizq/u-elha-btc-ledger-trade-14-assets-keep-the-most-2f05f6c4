@@ -18,16 +18,17 @@ line is read. It trades ETH, SOL and RAY against BTC, starting from
 
 ## Strategy
 
-Slow EMA trend follower — see [STRATEGY.md](STRATEGY.md) for the full
-reasoning. In short: sit in cash, buy 34% of holdings in each asset
-whose 6-candle EMA rises above its 24-candle EMA, hold through the
-noise, exit only on a 1.5% crossunder, a 7.5% trailing stop, or a 2%
-equity drawdown brake.
+Dip-buy rotation — see [STRATEGY.md](STRATEGY.md) for the full
+reasoning. In short: buy 100% of holdings in the asset that has dipped
+deepest below its rolling 12-candle high (1.6% or more, with a bounce
+confirmation), ride the bounce with a 12% take-profit and a 3%
+trailing stop, exit after 36 candles at the latest, then rotate into
+the next deepest dip.
 
 ## Practice result
 
-Practice window (1-4 Dec 2026, 288 steps): **score 1.0474 BTC**
-(final 1.0653 BTC, worst drawdown 1.68%, 2 trades). Holding cash
+Practice window (1-4 Dec 2026, 288 steps): **score 1.1603 BTC**
+(final 1.1858 BTC, worst drawdown 2.15%, 9 trades). Holding cash
 scores 1.0000; the kit momentum baseline scores 0.6209.
 
 ## Run it
