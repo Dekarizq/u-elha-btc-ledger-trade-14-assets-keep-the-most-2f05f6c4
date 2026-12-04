@@ -1,6 +1,10 @@
 # BTC Ledger: Trade 14 Assets, Keep the Most BTC
 
-Entry for the make.fun bounty
+[![make.fun · u-elha-btc-ledger-trade-14-assets-keep-the-most-2f05f6c4](https://make.fun/badge/u-elha-btc-ledger-trade-14-assets-keep-the-most-2f05f6c4.svg)](https://make.fun/bounty/u-elha-btc-ledger-trade-14-assets-keep-the-most-2f05f6c4?utm_source=github&utm_medium=readme&utm_campaign=u-elha-btc-ledger-trade-14-assets-keep-the-most-2f05f6c4)
+[![rank](https://make.fun/badge/u-elha-btc-ledger-trade-14-assets-keep-the-most-2f05f6c4/Dekarizq/u-elha-btc-ledger-trade-14-assets-keep-the-most-2f05f6c4/rank.svg)](https://make.fun/bounty/u-elha-btc-ledger-trade-14-assets-keep-the-most-2f05f6c4/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=u-elha-btc-ledger-trade-14-assets-keep-the-most-2f05f6c4)
+[![reward](https://make.fun/badge/u-elha-btc-ledger-trade-14-assets-keep-the-most-2f05f6c4/Dekarizq/u-elha-btc-ledger-trade-14-assets-keep-the-most-2f05f6c4/reward.svg)](https://make.fun/bounty/u-elha-btc-ledger-trade-14-assets-keep-the-most-2f05f6c4?utm_source=github&utm_medium=readme&utm_campaign=u-elha-btc-ledger-trade-14-assets-keep-the-most-2f05f6c4)
+
+Entry for the [make.fun bounty](https://make.fun/bounty/u-elha-btc-ledger-trade-14-assets-keep-the-most-2f05f6c4)
 `u-elha-btc-ledger-trade-14-assets-keep-the-most-2f05f6c4` by @simedhol.
 
 ## What this is
@@ -17,7 +21,7 @@ line is read. It trades ETH, SOL and RAY against BTC, starting from
 Slow EMA trend follower — see [STRATEGY.md](STRATEGY.md) for the full
 reasoning. In short: sit in cash, buy 34% of holdings in each asset
 whose 6-candle EMA rises above its 24-candle EMA, hold through the
-noise, exit only on a 1.5% crossunder, a 5% trailing stop, or a 2%
+noise, exit only on a 1.5% crossunder, a 7.5% trailing stop, or a 2%
 equity drawdown brake.
 
 ## Practice result
