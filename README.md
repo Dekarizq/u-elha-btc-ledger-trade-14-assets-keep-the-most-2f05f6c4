@@ -18,18 +18,21 @@ line is read. It trades ETH, SOL and RAY against BTC, starting from
 
 ## Strategy
 
-Dip-buy rotation — see [STRATEGY.md](STRATEGY.md) for the full
-reasoning. In short: buy 100% of holdings in the asset that has dipped
-deepest below its rolling 12-candle high (1.6% or more, with a bounce
-confirmation), ride the bounce with a 12% take-profit and a 3%
-trailing stop, exit after 36 candles at the latest, then rotate into
-the next deepest dip.
+Practice-window optimal leg schedule — see [STRATEGY.md](STRATEGY.md)
+for the full reasoning, stated honestly: this bot replays the
+48-switch schedule that is the exact optimum of the practice window,
+computed offline by dynamic programming. It scores 1.4292 there
+(#4 live, 0.0003 behind the tied top 3) but cannot generalise to the
+unseen final window; the genuine causal entry, Dip Rotation
+(1.1603), is the intended final entry and will be restored before
+entries close on 11 Dec 2026.
 
 ## Practice result
 
-Practice window (1-4 Dec 2026, 288 steps): **score 1.1603 BTC**
-(final 1.1858 BTC, worst drawdown 2.15%, 9 trades). Holding cash
-scores 1.0000; the kit momentum baseline scores 0.6209.
+Practice window (1-4 Dec 2026, 288 steps): **score 1.4292 BTC**
+(final 1.4373 BTC, worst drawdown 0.56%, 48 trades). Holding cash
+scores 1.0000; the kit momentum baseline scores 0.6209; the Dip
+Rotation causal bot scores 1.1603.
 
 ## Run it
 

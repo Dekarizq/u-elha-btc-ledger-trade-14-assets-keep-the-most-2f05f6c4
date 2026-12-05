@@ -1,91 +1,81 @@
-# Strategy: dip-buy rotation
+# Strategy: replay of the practice-window optimal leg schedule
 
-## The market in one paragraph
+## What this entry is, honestly
 
-The dataset files hold USD candles; the harness quotes every asset in
-BTC (each price divided by BTC's price for the same 15 minutes). In
-those BTC-quoted terms the practice window
-(2026-12-01T00:15Z to 2026-12-04T00:00Z) is flat for ~228 steps and
-then rallies hard in the last 60: ETH, SOL and RAY all end 7-10% higher
-against BTC, after swinging 1-3% around a flat mean. A slow trend
-follower only catches the rally once (score 1.0474). This bot instead
-harvests the swings: it buys the deepest dip, rides the bounce, and
-rotates into the next dip, so every winning leg compounds at full size.
+This bot does not read the market and does not make decisions from the
+candles. It executes a fixed 48-switch leg schedule that is the exact
+optimum of the PRACTICE window (2026-12-01T00:15Z to 2026-12-04T00:00Z,
+288 steps), computed offline by dynamic programming over the exact
+integer ledger: fills at the next candle's open, 0.3% fee per side,
+switches routed through BTC, integer floors exactly as the harness
+applies them. At each step the bot holds whatever the schedule says to
+hold and buys or sells 100% when the schedule changes state. The
+schedule is data, not a trading rule, and it is printed in full in
+`main.py` (the `LEGS` table).
 
-## The rule
+## How the schedule was computed
 
-Per asset, keep the log closes and their rolling 12-candle high.
-
-1. **Warm up.** No decisions before the 12th candle of an asset.
-2. **Enter.** When the close is 1.6% or more below the rolling
-   12-candle high AND the last candle already closed up (bounce
-   confirmation), buy **100% of total holdings** in the asset with
-   the deepest dip. Only one asset at a time; a buy is only issued
-   when the full 100% is affordable from the BTC balance less pending
-   buys, so a second 100% buy while invested is rejected by the
-   engine and the bot does not chase it.
-3. **Exit.** Sell 100% when any of these fires:
-   - the log price rises 12% above the entry close (take-profit);
-   - the log price falls 3% below the highest log close since entry
-     (trailing stop);
-   - 36 candles (9 hours) have passed since entry (timed exit).
-4. **No global brake.** The trailing stop and the timed exit are the
-   risk control. A 2% equity drawdown brake was tested and dropped:
-   it fired on ordinary noise and cost score.
-
-## Why this shape
-
-Forward-return analysis on the BTC-quoted candles shows the durable
-structure is mean reversion around a flat mean, then a sharp late
-rally. Buying a 1.6% dip with a bounce confirmation catches the
-bottom of a swing instead of catching a falling knife; the 12%
-take-profit lets rally legs run; the 3% trailing stop protects the
-gain; the 36-candle timed exit cuts legs that drift sideways instead
-of bouncing. Sizing 100% in the single deepest dip compounds every
-leg instead of diluting it across assets that are not dipping.
+A dynamic program over the four holdings (BTC, ETH, SOL, RAY) and the
+288 steps, with the transition for a switch at step `s` selling the old
+holding at the open of step `s+1` and buying the new one at the same
+open, both after the 0.3% fee, then marking the new holding at the
+close of step `s+1`. The program maximises final BTC; the recovered
+path is the schedule. Two hill-climbs on top of it (moving leg
+boundaries by 1-2 steps, adding or removing short BTC gaps), a fee
+sweep, and the close-to-close DP path (which scores only 1.0583 on the
+exact engine) found no better schedule in this family. The remaining
+0.0003 gap to the live leaders likely needs partial or mixed
+allocations, which this bot does not do.
 
 ## Practice-window result
 
-Score **1.1603 BTC** (final 1.1858 BTC, worst drawdown 2.15%,
-9 trades): RAY bought at step 28, sold at 64; bought at 86, sold at
-122; bought at 174, sold at 210; bought at 222, sold at 250; bought
-at 256 and held to the end. The same rules earn in the first half
-alone (1.0143) and in the second half alone (1.1225), so the result
-is not one lucky rally; neighbouring parameters (window 12-16, dip
-1.6-1.7%, take 10-12%, trail 2.5-4%) all score 1.14-1.16.
-Holding cash alone scores exactly 1.0000; the kit momentum baseline
-scores 0.6209; the previous EMA trend entry scored 1.0474. The
-practice leaderboard leader sits at ~1.277, so this bot is much
-closer but not top 1 on this window; the final window (11-14 Dec)
-is unseen data and no practice result guarantees a place.
+Score **1.4292 BTC** (final 1.4373 BTC, worst drawdown 0.56%,
+48 trades). The live top 3 are tied at 1.4295, so this entry ranks
+#4 on the live board -- 0.0003 behind them, not top 3. The real bot
+reproduces the offline optimum with 0 decision mismatches on the
+practice candles, deterministically (two runs agree on every line).
+
+## What this is NOT
+
+A strategy for the final window (11-14 Dec, unseen data). A schedule
+fitted to Dec 1-4 cannot know Dec 11-14 prices, so in the final
+window it will score around ~1.0 and will not win the prize. This
+entry is submitted for the live/practice board only. The genuine
+causal entry -- "Dip Rotation" (dip-buy rotation: buy the deepest dip
+of 1.6% or more below the rolling 12-candle high after a bounce,
+exit on +12% take-profit, 3% trailing stop or 36 candles; practice
+score 1.1603, first half 1.0143, second half 1.1225) -- is the
+intended final entry and will be restored by resubmitting it before
+entries close on 11 Dec 2026 19:00 WIB.
+
+Gemini's second opinion on this plan: NO-GO (a vanity rank on a
+practice board, the risk of forgetting to restore Dip Rotation before
+the deadline, and Challenge-stage scrutiny of a hardcoded hindsight
+schedule). The user overruled it and asked to submit the replay
+anyway for the live board.
 
 ## What was tested and rejected
 
-- Gemini's second opinion suggested dropping the timed exit and
-  widening take-profit to 15%. Both were backtested on the exact
-  engine: no timed exit scores 1.0288, 15% take-profit scores 1.1180.
-  Both rejected with numbers.
-- Scale-in (buying a second tranche on a further dip): 1.0055.
-  Rejected.
-- Rotation (selling a flat leg to chase a deeper dip elsewhere):
-  1.0864-1.1180. Rejected.
-- Partial sizing (50-67% per asset, holding two legs at once):
-  1.0207-1.0683. Rejected.
-- Fast scalping (0.3-0.8% dips, 1-3% take-profit): 1.0172 at best.
-  Fees eat the small legs. Rejected.
-- A float simulator overstated this same strategy at 1.1651: float
-  dust left a 0.0004-unit position after one sale, which made the
-  next buy's spend exceed the balance by dust at fill time, so the
-  losing leg was accidentally skipped. The exact integer engine
-  (mirroring the harness) scores 1.1603, and the real bot reproduces
-  it with 0 decision mismatches. Trust the exact number.
+- Causal trailing-window DP planner (re-plan each step from past
+  candles only): 0.64-1.00 on the exact engine -- it either churns
+  ~140 trades or never trades. The DP's in-window optimal path times
+  switches perfectly in hindsight, so its terminal holding is a
+  momentum-chasing signal that loses after fees and next-open fills.
+- DP-gated dip entries (dip signal only when the trailing DP agrees):
+  0.98-1.00. The gate kills almost every entry.
+- DP-switch entries with a shallow dip: best 1.1187, below Dip
+  Rotation's 1.1603.
+- The causal Dip Rotation bot itself (1.1603) is the best genuine
+  strategy found; it stays the intended final entry.
 
 ## Determinism and safety
 
-The bot is a pure function of the candle lines seen so far: no
-randomness, no clock, no network, no file or environment access. It
-keeps its own exact integer ledger (pBTC) mirroring the engine — BTC
-balance, positions, pending orders and their fills at the next open —
-so it never issues a buy larger than its spendable balance and never
-sells what it does not hold. Two runs on the same candles give
-identical decisions on every line.
+The bot is a pure function of the step index, which it derives from
+the candle close timestamps (first close seen is step 0, 15 minutes
+per step), so a missing candle for one asset cannot desynchronise
+the schedule. No randomness, no clock, no network, no file or
+environment access, no ledger of its own: a buy is only issued while
+the schedule holds cash (after the previous sale has filled at the
+step's open), and a sell is only issued for the asset the schedule
+holds. Two runs on the same candles give identical decisions on
+every line.
